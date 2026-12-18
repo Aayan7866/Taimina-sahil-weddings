@@ -1013,7 +1013,7 @@
             <div class="date-badge reveal d3">19 January 2027 &bull; Ahmednagar</div>
             <button type="button" class="seal-btn reveal d4" id="openInviteBtn" aria-label="Open wedding invitation">
               <span class="wax-seal">T&amp;S</span>
-              <span class="seal-label">Tap anywhere to open your invitation</span>
+              <span class="seal-label">Tap anywhere to open with music</span>
             </button>
           </div>
         </article>
@@ -1831,34 +1831,95 @@
         } catch (_) {}
       }
 
+      // Auto-detect hosted MP3 (checks both song.mp3 and Alfaaz Song Download.mp3 so either name works!)
+      const MP3_CANDIDATES = ["song.mp3", "Alfaaz%20Song%20Download.mp3", "alfaaz.mp3"];
+      let resolvedMp3Url = null;
+      let mp3ProbeDone = false;
+      const isHttp = location.protocol === "http:" || location.protocol === "https:";
+
+      async function probeMp3() {
+        if (mp3ProbeDone || !isHttp || !customSong) {
+          mp3ProbeDone = true;
+          return null;
+        }
+        for (const candidate of MP3_CANDIDATES) {
+          try {
+            const res = await fetch(candidate, { method: "HEAD" });
+            if (res && res.ok) {
+              resolvedMp3Url = candidate;
+              mp3Available = true;
+              if (customSong.getAttribute("src") !== candidate) {
+                customSong.src = candidate;
+                customSong.preload = "auto";
+                customSong.load();
+              }
+              mp3ProbeDone = true;
+              return candidate;
+            }
+          } catch (_) {}
+        }
+        mp3Available = false;
+        mp3ProbeDone = true;
+        return null;
+      }
+
+      if (isHttp) probeMp3();
+
       function startMusic() {
-        if (mp3Available === false || !customSong || location.protocol === "file:" || location.protocol === "about:" || location.protocol === "blob:") {
+        if (!customSong || !isHttp || mp3Available === false) {
           startSynth();
           return;
         }
-        try {
-          if (!customSong.getAttribute("src")) customSong.src = "song.mp3";
-          customSong.volume = 0.72;
+        // If probe already found the MP3, play immediately
+        if (resolvedMp3Url) {
+          if (customSong.getAttribute("src") !== resolvedMp3Url) customSong.src = resolvedMp3Url;
+          customSong.volume = 0.78;
           const p = customSong.play();
           if (p && typeof p.then === "function") {
             p.then(() => {
               usingCustomMp3 = true;
-              mp3Available = true;
               isPlaying = true;
               setMusicUI();
-            }).catch(() => {
-              mp3Available = false;
-              startSynth();
+            }).catch((err) => {
+              // If blocked purely by autoplay policy before user tap, do NOT permanently disable MP3
+              if (err && err.name === "NotAllowedError") {
+                isPlaying = false;
+                setMusicUI();
+              } else {
+                startSynth();
+              }
             });
           } else {
             usingCustomMp3 = true;
             isPlaying = true;
             setMusicUI();
           }
-        } catch (_) {
-          mp3Available = false;
-          startSynth();
+          return;
         }
+        // Otherwise finish probe quickly then play MP3 (or fallback synth)
+        probeMp3().then((found) => {
+          if (userMuted) return;
+          if (found) {
+            customSong.volume = 0.78;
+            const p = customSong.play();
+            if (p && typeof p.then === "function") {
+              p.then(() => {
+                usingCustomMp3 = true;
+                isPlaying = true;
+                setMusicUI();
+              }).catch((err) => {
+                if (err && err.name === "NotAllowedError") {
+                  isPlaying = false;
+                  setMusicUI();
+                } else {
+                  startSynth();
+                }
+              });
+            }
+          } else {
+            startSynth();
+          }
+        });
       }
 
       function stopMusic() {
@@ -1906,8 +1967,8 @@
         autoStarted = true;
         startMusic();
       }
-      document.addEventListener("pointerdown", tryAutoStartOnGesture, { once: true, passive: true });
-      document.addEventListener("touchstart", tryAutoStartOnGesture, { once: true, passive: true });
+      document.addEventListener("pointerdown", tryAutoStartOnGesture, { passive: true });
+      document.addEventListener("touchstart", tryAutoStartOnGesture, { passive: true });
       setTimeout(() => {
         if (!userMuted && !isPlaying) {
           startMusic();
